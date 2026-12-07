@@ -1,4 +1,5 @@
 import { MSG } from '../shared/messaging.js';
+import { JOB_DESCRIPTION_BATCH_SIZE, exportJobDescriptionsCsv } from '../shared/job-description.js';
 import { parseKeywords, uid } from '../shared/text-utils.js';
 import { reasonText } from '../shared/reason-codes.js';
 import { previewReasonLines, normalizeActiveWithin } from '../shared/filter-engine.js';
@@ -44,6 +45,7 @@ const BHT_UI_VERSION = "1.7.45";
 let updateReminder;
 const VERSION_GUARDED_API_MESSAGES = new Set([
   MSG.RUN_PREVIEW,
+  MSG.COLLECT_JOB_DESCRIPTIONS,
   MSG.CONFIRM_AND_START,
   MSG.RUN_TEST_DELIVERY,
   MSG.RESUME_TASK,
@@ -531,7 +533,7 @@ function setBossMode(isBoss, reason = '') {
   state.isBoss = effectiveBoss;
   state.bossBlockReason = effectiveBoss ? '' : (reason || '');
   if (!effectiveBoss) {
-    ['btnPreview', 'btnDiagnose', 'btnStart', 'btnTestOne', 'btnTargetMode', 'targetDeliveryCount', 'targetNoNewRetryLimit', 'btnPause', 'btnResume', 'btnSkip', 'btnStop'].forEach((id) => {
+    ['btnPreview', 'btnCollectJd', 'btnDiagnose', 'btnStart', 'btnTestOne', 'btnTargetMode', 'targetDeliveryCount', 'targetNoNewRetryLimit', 'btnPause', 'btnResume', 'btnSkip', 'btnStop'].forEach((id) => {
       const el = $(id);
       if (!el) return;
       el.disabled = true;
@@ -1697,7 +1699,8 @@ function updateTaskUI(task, runner = {}) {
   const isRunning = status === 'running';
   const isPaused = status === 'paused';
   const isPreviewing = Boolean(runner.previewing);
-  const executionBusy = Boolean(runner.running || runner.starting || runner.previewing || runner.stopping || runner.targetLoop);
+  const executionBusy = Boolean(runner.running || runner.starting || runner.previewing ||
+    runner.stopping || runner.targetLoop || state.collectingJd);
   const activeRun = isRunning || isPaused;
   // 控制条：按状态点亮当前可操作按钮，其它变暗
   setControlArmed('btnPause', {
@@ -1798,6 +1801,15 @@ function updateTaskUI(task, runner = {}) {
   }
   if ($('btnPreview')) $('btnPreview').disabled = !(onBoss && !executionBusy && status !== 'running');
   if ($('btnDiagnose')) $('btnDiagnose').disabled = !onBoss;
+  updateJdButton({ canCollect: onBoss && !executionBusy && !isRunning });
+}
+
+function updateJdButton({ canCollect } = {}) {
+  const button = $('btnCollectJd');
+  if (!button) return;
+  if (canCollect !== undefined) state.canCollectJd = canCollect;
+  button.disabled = !state.canCollectJd || !state.selected.size ||
+    !state.runtimeVersionChecked || state.runtimeVersionMismatch;
 }
 
 function announceTaskCompletion(task) {
@@ -1945,8 +1957,10 @@ const list = $('previewList');
       const id = input.getAttribute('data-job');
       if (input.checked) state.selected.add(id);
       else state.selected.delete(id);
+      updateJdButton();
     });
   }
+  updateJdButton();
   markCurrentDeliveryJob();
 }
 
@@ -3331,6 +3345,54 @@ function bindEvents() {
     }
   });
 
+  $('btnCollectJd')?.addEventListener('click', async () => {
+    const taskId = state.config?.task?.id;
+    const jobIds = [...state.selected].map(String);
+    if (!taskId || !jobIds.length || state.collectingJd) return;
+    const status = $('jdStatus');
+    const rows = [];
+    let stopReason = '';
+    state.collectingJd = true;
+    updateTaskUI(state.config.task, state.config.runner);
+    status.textContent = `正在采集 JD（0/${jobIds.length}）`;
+
+    try {
+      for (let index = 0; index < jobIds.length; index += JOB_DESCRIPTION_BATCH_SIZE) {
+        const res = await api(MSG.COLLECT_JOB_DESCRIPTIONS, {
+          taskId, jobIds: jobIds.slice(index, index + JOB_DESCRIPTION_BATCH_SIZE)
+        });
+        if (!res?.ok) {
+          stopReason = res?.message || '采集 JD 失败';
+          break;
+        }
+        rows.push(...res.rows);
+        status.textContent = `正在采集 JD（${rows.length}/${jobIds.length}）`;
+        if (res.stopReason) {
+          stopReason = res.stopReason;
+          break;
+        }
+      }
+    } catch (error) {
+      stopReason = String(error?.message || error);
+    } finally {
+      state.collectingJd = false;
+      updateTaskUI(state.config?.task, state.config?.runner);
+    }
+    const successes = rows.filter((row) => row.jd).length;
+    const result = `已读取 ${successes} 条 · 失败 ${rows.length - successes} 条 · 未处理 ${jobIds.length - rows.length} 条`;
+    status.textContent = stopReason ? result + ' · ' + stopReason : result;
+    if (rows.length) {
+      const blob = new Blob([exportJobDescriptionsCsv(rows)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'BOSS岗位JD-' + todayKey() + '.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    toast(status.textContent, successes && !stopReason ? 'success' : 'warn', 4200);
+  });
+
   $('btnTargetMode')?.addEventListener('click', () => {
     if (state.isBoss === false) return toast(state.bossBlockReason || '仅在 BOSS 直聘页面可用', 'error');
     state.targetModeUserChanged = true;
@@ -3638,6 +3700,7 @@ function bindEvents() {
       if (on) state.selected.add(id);
       else state.selected.delete(id);
     });
+    updateJdButton();
     toast(on ? '已全选通过项' : '已取消全选', 'success', 1200);
   });
 

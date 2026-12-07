@@ -1,4 +1,6 @@
 import { MSG } from '../shared/messaging.js';
+import { JOB_DESCRIPTION_BATCH_SIZE } from '../shared/job-description.js';
+import { collectJobDescriptionBatch } from './job-description-collector.js';
 import {
   appendHistory,
   appendLog,
@@ -112,6 +114,7 @@ chrome.runtime.onConnect?.addListener((port) => attachPageClock(port, {
 }));
 const VERSION_GUARDED_MESSAGES = new Set([
   MSG.RUN_PREVIEW,
+  MSG.COLLECT_JOB_DESCRIPTIONS,
   MSG.CONFIRM_AND_START,
   MSG.RUN_TEST_DELIVERY,
   'BHT_RUN_TEST_DELIVERY',
@@ -150,6 +153,7 @@ let runner = {
   running: false,
   starting: false,
   previewing: false,
+  collectingJd: false,
   previewRunId: '',
   previewStartedAt: 0,
   previewScanStartedAt: 0,
@@ -245,7 +249,8 @@ function summarizeBossOperationResult(result) {
 }
 
 function runnerIsBusy() {
-  return runner.running || runner.starting || runner.previewing || runner.targetLoop || runner.stopping;
+  return runner.running || runner.starting || runner.previewing || runner.collectingJd ||
+    runner.targetLoop || runner.stopping;
 }
 
 function isPreviewRunActive(runId = '') {
@@ -378,7 +383,7 @@ async function publishPreviewTask(task, previewRunId, previousTask = null, { def
 
 async function withRunnerAdmission(kind, action) {
   const isTargetRefreshAdmission = kind === 'previewing' && runner.targetLoop === true &&
-    !runner.running && !runner.starting && !runner.previewing;
+    !runner.running && !runner.starting && !runner.previewing && !runner.collectingJd;
   if (runner.stopping) {
     await debugLog('background.runner', 'admission_rejected_while_stopping', { requested: kind }, 'warn');
     return { ok: false, error: 'OP_CANCELLED', message: '任务正在停止，请稍后重试' };
@@ -5458,6 +5463,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return guard;
           }
           return await runPreview(payload || {}, guard.tab, previewRunId);
+        });
+      }
+      case MSG.COLLECT_JOB_DESCRIPTIONS: {
+        return await withRunnerAdmission('collectingJd', async () => {
+          const guard = await assertBossContext(sender);
+          if (!guard.ok) return guard;
+          const { task } = await getAllConfig();
+          if (!task || task.id !== payload?.taskId) {
+            return { ok: false, message: '预览结果已更新，请重新勾选岗位后采集 JD' };
+          }
+          const jobIds = [...new Set(Array.isArray(payload.jobIds) ? payload.jobIds.map(String) : [])];
+          const passed = new Map((task.results || [])
+            .filter((row) => row.decision === 'pass' && row.job?.jobId)
+            .map((row) => [String(row.job.jobId), row.job]));
+          if (!jobIds.length || jobIds.length > JOB_DESCRIPTION_BATCH_SIZE || jobIds.some((id) => !passed.has(id))) {
+            return { ok: false, message: '请选择本次扫描预览中通过筛选的岗位' };
+          }
+          return await collectJobDescriptionBatch(jobIds.map((id) => passed.get(id)), {
+            tabs: chrome.tabs,
+            scripting: chrome.scripting,
+            waitTabComplete,
+            windowId: guard.tab.windowId
+          });
         });
       }
       case MSG.REFRESH_AND_CONTINUE: {
