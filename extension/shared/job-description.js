@@ -1,7 +1,7 @@
 import { salaryBand, SALARY_BANDS } from './salary-band.js';
 import { extractKeywords, scoreJobMatch } from './jd-match.js';
 
-export const JOB_DESCRIPTION_BATCH_SIZE = 5;
+export const JOB_DESCRIPTION_BATCH_SIZE = 10;
 const fields = {
   company: '公司', title: '岗位', jd: 'JD', headcount: '人数', amount: '金额', city: '城市',
   experience: '工作经验', education: '学历', scale: '公司规模', area: '地区', time: '时间',
@@ -34,7 +34,7 @@ export function detailFields(job, detail = {}) {
   return {
     company: String(detail.company || job.company || '').replace(/^(?:代招公司|招聘公司|客户公司|公司名称)(?:\s*[:：]\s*|\s+)/, '').trim(),
     title: String(job.title || ''),
-    salary: String(job.salary || detail.salary || ''),
+    salary: String(detail.salary || job.salary || ''),
     city, experience, education, headcount, scale: [stage, headcount].filter(Boolean).join(' '),
     area: detail.area || location.slice(1).join('·')
   };

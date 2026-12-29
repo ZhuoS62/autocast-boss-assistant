@@ -3360,6 +3360,9 @@ function bindEvents() {
     const jobIds = [...state.selected].map(String);
     if (!taskId || !jobIds.length || state.collectingJd) return;
     const status = $('jdStatus');
+    const fresh = $('jdFresh').checked;
+    $('jdFresh').disabled = true;
+    $('jdFormat').disabled = true;
     const rows = [];
     let stopReason = '';
     state.collectingJd = true;
@@ -3369,7 +3372,7 @@ function bindEvents() {
     try {
       for (let index = 0; index < jobIds.length; index += JOB_DESCRIPTION_BATCH_SIZE) {
         const res = await api(MSG.COLLECT_JOB_DESCRIPTIONS, {
-          taskId, jobIds: jobIds.slice(index, index + JOB_DESCRIPTION_BATCH_SIZE)
+          taskId, fresh, jobIds: jobIds.slice(index, index + JOB_DESCRIPTION_BATCH_SIZE)
         });
         if (!res?.ok) {
           stopReason = res?.message || '采集 JD 失败';
@@ -3385,11 +3388,14 @@ function bindEvents() {
     } catch (error) {
       stopReason = String(error?.message || error);
     } finally {
+      $('jdFresh').disabled = false;
+      $('jdFormat').disabled = false;
       state.collectingJd = false;
       updateTaskUI(state.config?.task, state.config?.runner);
     }
     const successes = rows.filter((row) => row.jd).length;
-    const result = `已读取 ${successes} 条 · 失败 ${rows.length - successes} 条 · 未处理 ${jobIds.length - rows.length} 条`;
+    const reused = rows.filter((row) => row.reused).length;
+    const result = `已读取 ${successes} 条 · 复用 ${reused} 条 · 失败 ${rows.length - successes} 条 · 未处理 ${jobIds.length - rows.length} 条`;
     status.textContent = stopReason ? result + ' · ' + stopReason : result;
     if (rows.length) {
       try {

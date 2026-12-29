@@ -40,6 +40,7 @@ import { pickResumeProfile } from '../shared/template.js';
 import { planResumeSend } from '../shared/resume-policy.js';
 import { REASON, reasonText } from '../shared/reason-codes.js';
 import {
+  STORAGE_KEYS,
   TASK_STATUS,
   normalizeTargetNoNewRetryLimit
 } from '../shared/constants.js';
@@ -5469,7 +5470,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return await withRunnerAdmission('collectingJd', async () => {
           const guard = await assertBossContext(sender);
           if (!guard.ok) return guard;
-          const { task } = await getAllConfig();
+          const { [STORAGE_KEYS.TASK]: task } = await chrome.storage.local.get(STORAGE_KEYS.TASK);
           if (!task || task.id !== payload?.taskId) {
             return { ok: false, message: '预览结果已更新，请重新勾选岗位后采集 JD' };
           }
@@ -5484,6 +5485,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             tabs: chrome.tabs,
             scripting: chrome.scripting,
             waitTabComplete,
+            sourceTabId: guard.tab.id,
+            fresh: payload.fresh === true,
             windowId: guard.tab.windowId
           });
         });

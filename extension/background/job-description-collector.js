@@ -1,3 +1,4 @@
+import { MSG } from '../shared/messaging.js';
 import { detailFields } from '../shared/job-description.js';
 import { isBossHostname } from '../shared/boss-url.js';
 
@@ -88,52 +89,88 @@ async function readDescriptionFromTab(scripting, tabId, jobId) {
   }
 }
 
-export async function collectJobDescriptionBatch(jobs, { tabs, scripting, waitTabComplete, windowId }) {
+async function readFromList(tabs, sourceTabId, job, target, fresh) {
+  if (!target || sourceTabId == null) return null;
+  const params = new URL(target.navigationUrl).searchParams;
+  const query = {
+    jobId: target.jobId,
+    securityId: String(job.securityId || params.get('securityId') || ''),
+    lid: String(job.lid || params.get('lid') || '')
+  };
+  let timer;
+  try {
+    const result = await Promise.race([
+      tabs.sendMessage(sourceTabId, {
+        type: MSG.READ_JOB_DETAIL, payload: { job: query, fresh }
+      }, { frameId: 0 }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ halt: true, error: '列表页读取超时，请刷新 BOSS 页面' }), 6000);
+      })
+    ]);
+    if (result?.halt) return result;
+    if (result?.fallback) return null;
+    if (!result?.jd || result.jobId !== target.jobId) {
+      return { halt: true, error: '详情回执不匹配，请刷新 BOSS 页面并重新扫描' };
+    }
+    return result;
+  } catch (_) {
+    return { halt: true, error: '列表页连接中断，请刷新 BOSS 页面后重试' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function collectJobDescriptionBatch(jobs, { tabs, scripting, waitTabComplete, windowId, sourceTabId, fresh = false }) {
   const rows = [];
   let tabId = null;
   let stopReason = '';
 
+  async function readRenderedPage(target) {
+    if (tabId == null) {
+      const tab = await tabs.create({ windowId, url: target.navigationUrl, active: false });
+      tabId = tab.id;
+    } else {
+      await tabs.update(tabId, { url: target.navigationUrl });
+    }
+    const ready = await waitTabComplete(tabId, 12000, { requireComplete: true });
+    if (!ready) return { halt: true, error: '岗位详情页加载超时或标签页已关闭' };
+    return readDescriptionFromTab(scripting, tabId, target.jobId);
+  }
+
   try {
-    for (const job of jobs) {
-      const target = detailTarget(job);
-      const row = {
-        ...detailFields(job),
-        href: target?.href || ''
-      };
-      rows.push(row);
-      if (!target) {
-        row.error = '缺少可核对的 BOSS 岗位详情链接';
-        continue;
-      }
-      try {
-        if (tabId == null) {
-          const tab = await tabs.create({ windowId, url: target.navigationUrl, active: false });
-          tabId = tab.id;
-        } else {
-          await tabs.update(tabId, { url: target.navigationUrl });
+    // Finish each pair before starting any more reads. Never retry a blocked response.
+    const width = sourceTabId == null ? 1 : 2;
+    for (let index = 0; index < jobs.length && !stopReason; index += width) {
+      const pair = await Promise.all(jobs.slice(index, index + width).map(async (job) => {
+        const target = detailTarget(job);
+        const result = await readFromList(tabs, sourceTabId, job, target, fresh);
+        return { job, target, result };
+      }));
+      const blocked = pair.find(({ result }) => result?.halt);
+      if (blocked) stopReason = blocked.result.error;
+      for (const { job, target, result } of pair) {
+        if (!result && stopReason) continue;
+        const row = { ...detailFields(job), href: target?.href || '' };
+        rows.push(row);
+        if (!target) {
+          row.error = '缺少可核对的 BOSS 岗位详情链接';
+          continue;
         }
-        const ready = await waitTabComplete(tabId, 12000, { requireComplete: true });
-        if (!ready) {
-          row.error = '岗位详情页加载超时或标签页已关闭';
-          stopReason = row.error;
-          break;
-        }
-        const result = await readDescriptionFromTab(scripting, tabId, target.jobId);
-        if (result?.jd) {
-          Object.assign(row, detailFields(job, result));
-          row.jd = result.jd;
-          row.collectedAt = new Date().toISOString();
-        } else {
-          row.error = result?.error || '未读取到岗位正文';
-          if (result?.halt) {
-            stopReason = row.error;
-            break;
+        try {
+          const detail = result || await readRenderedPage(target);
+          if (detail?.jd) {
+            Object.assign(row, detailFields(job, detail));
+            row.jd = detail.jd;
+            row.collectedAt = detail.collectedAt || new Date().toISOString();
+            row.reused = Boolean(detail.reused);
+          } else {
+            row.error = detail?.error || '未读取到岗位正文';
+            if (detail?.halt) stopReason = row.error;
           }
+        } catch (_) {
+          row.error = '无法访问岗位详情页，请检查插件连接后重试';
+          stopReason = row.error;
         }
-      } catch (_) {
-        row.error = '无法访问岗位详情页，请检查插件连接后重试';
-        stopReason = row.error;
-        break;
       }
     }
   } finally {

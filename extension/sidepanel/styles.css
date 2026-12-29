@@ -780,7 +780,7 @@ html.float-mode main { overflow: auto; max-height: calc(100vh - 112px); }
 .jd-tools summary span { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .jd-tools details { margin-top: 6px; border-top: 1px solid var(--line); }
 .jd-tools label { min-width: 0; margin: 0; }
-.jd-tools select, .jd-tools input { min-width: 0; max-width: 100%; width: 100%; }
+.jd-tools select, .jd-tools input[type=file] { min-width: 0; max-width: 100%; width: 100%; }
 .jd-tools select { text-overflow: ellipsis; }
 .jd-tools .hint { overflow-wrap: anywhere; }
 .jd-tools textarea { margin-top: 6px; }

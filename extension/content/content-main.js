@@ -6,6 +6,7 @@
     START_CHAT: "BHT_START_CHAT",
     TRIGGER_CONVERSATION: "BHT_TRIGGER_CONVERSATION",
     INSPECT_JOB_DETAIL: "BHT_INSPECT_JOB_DETAIL",
+    READ_JOB_DETAIL: "BHT_READ_JOB_DETAIL",
     ENRICH_JOB_ACTIVITY: "BHT_ENRICH_JOB_ACTIVITY",
     GET_CONVERSATION_SNAPSHOT: "BHT_GET_CONVERSATION_SNAPSHOT",
     WAIT_OPEN_CONVERSATION: "BHT_WAIT_OPEN_CONVERSATION",
@@ -2715,7 +2716,7 @@ function firstEl(selectors, root = document) {
     };
   }
 
-  async function fetchJobActivityDetail(job = {}, deadlineAt = 0) {
+  async function fetchJobActivityDetail(job = {}, deadlineAt = 0, forDescription = false) {
     const securityId = String(job.securityId || '');
     const lid = String(job.lid || '');
     if (!securityId || !lid) return { ok: false, skipped: true, error: 'DETAIL_PARAMS_MISSING' };
@@ -2737,9 +2738,12 @@ function firstEl(selectors, root = document) {
       if (!response.ok) {
         return {
           ok: false,
-          halt: response.status === 429 || response.status === 403,
+          halt: response.status === 429 || response.status === 403 || response.status === 401,
           error: 'ACTIVITY_HTTP_' + response.status
         };
+      }
+      if (forDescription && response.redirected) {
+        return { ok: false, halt: true, error: 'DETAIL_REDIRECT' };
       }
       const payload = await response.json();
       const code = Number(payload?.code);
@@ -2753,6 +2757,12 @@ function firstEl(selectors, root = document) {
       if (actualJobId && expectedJobId && actualJobId !== expectedJobId) {
         return { ok: false, halt: true, error: 'ACTIVITY_JOB_MISMATCH' };
       }
+      const detail = verifiedDescription(zpData, expectedJobId);
+      if (detail) {
+        verifiedDetails.set(expectedJobId, detail);
+        if (verifiedDetails.size > 500) verifiedDetails.delete(verifiedDetails.keys().next().value);
+      }
+      if (forDescription) return { ok: true, detail };
       const bossInfo = zpData?.bossInfo || {};
       const bossOnline = bossInfo.bossOnline === true || bossInfo.bossOnline === 1;
       const activeText = bossOnline ? '在线' : String(bossInfo.activeTimeDesc || '').trim();
@@ -2778,6 +2788,54 @@ function firstEl(selectors, root = document) {
     } finally {
       clearTimeout(timeoutId);
     }
+  }
+
+  // Only cache full, identity-checked detail responses from this document.
+  // Never use card text or data posted to the page message bus as a JD.
+  const verifiedDetails = new Map();
+  function verifiedDescription(data, jobId) {
+    const info = data.jobInfo;
+    if (!jobId || String(info?.encryptId || '') !== jobId || typeof info.postDescription !== 'string') return null;
+    const jd = info.postDescription.replace(/<br\s*\/?>/gi, '\n').replace(/\r\n?/g, '\n').trim();
+    if (!jd || /(?:…+|\.{3}|展开全文|查看完整职位描述)$/.test(jd)) return null;
+    const company = data.brandComInfo || {};
+    return {
+      jobId, jd,
+      collectedAt: new Date().toISOString(),
+      header: [info.experienceName, info.degreeName].filter(Boolean).join(' '),
+      salary: String(info.salaryDesc || ''),
+      city: String(info.cityName || info.locationName || ''),
+      companyInfo: [company.stageName, company.scaleName].filter(Boolean).join(' '),
+      area: String(info.address || info.areaDistrict || '')
+    };
+  }
+
+  async function readJobDetail({ job, fresh } = {}) {
+    if (location.protocol !== 'https:' || /\/_security_check|\/security\.html/.test(location.pathname) ||
+        /安全验证|环境存在异常|访问过于频繁/.test(document.title) || detectLoginModal().ok) {
+      return { halt: true, error: 'BOSS 要求登录或验证，请处理后重试' };
+    }
+    const jobId = String(job?.jobId || '');
+    if (fresh) verifiedDetails.delete(jobId);
+    const cached = verifiedDetails.get(jobId);
+    if (cached && Date.now() - Date.parse(cached.collectedAt) < 600000) {
+      return { ...cached, reused: true };
+    }
+    const meta = jobNetworkMetadata.get(jobId);
+    const result = await fetchJobActivityDetail({
+      jobId,
+      securityId: job?.securityId || meta?.securityId,
+      lid: job?.lid || meta?.lid
+    }, 0, true);
+    if (result.halt) {
+      return {
+        halt: true,
+        error: result.error === 'ACTIVITY_JOB_MISMATCH'
+          ? '详情接口岗位与勾选岗位不一致，已停止'
+          : 'BOSS 详情请求中止，请检查登录、验证或访问限制（' + result.error + '）'
+      };
+    }
+    return result.detail || { fallback: true };
   }
 
   async function enrichJobActivities(payload = {}) {
@@ -6541,6 +6599,8 @@ async function runOpByType(type, payload = {}) {
         return isListLikePage()
           ? await inspectListSideDetail(payload?.job || {})
           : await inspectWorkerJobDetail(payload?.job || {});
+      case MSG.READ_JOB_DETAIL:
+        return await readJobDetail(payload);
       case MSG.ENRICH_JOB_ACTIVITY:
         return await enrichJobActivities(payload || {});
       case MSG.TRIGGER_CONVERSATION:
