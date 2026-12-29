@@ -760,3 +760,27 @@ html.float-mode main { overflow: auto; max-height: calc(100vh - 112px); }
 .update-reminder-link { padding: 0; border: 0; background: transparent; color: var(--primary); cursor: pointer; font-size: 12px; }
 .update-reminder-link:hover { text-decoration: underline; }
 .update-reminder-close { align-self: flex-start; padding: 0 4px; border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+
+.jd-tools {
+  margin: 10px 0;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.jd-actions, .jd-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  margin: 6px 0;
+}
+.jd-actions:first-child { margin-top: 0; align-items: stretch; }
+.jd-tools summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.jd-tools summary span { color: var(--muted); font-size: 12px; margin-left: 6px; }
+.jd-tools details { margin-top: 6px; border-top: 1px solid var(--line); }
+.jd-tools label { min-width: 0; margin: 0; }
+.jd-tools select, .jd-tools input { min-width: 0; max-width: 100%; width: 100%; }
+.jd-tools select { text-overflow: ellipsis; }
+.jd-tools .hint { overflow-wrap: anywhere; }
+.jd-tools textarea { margin-top: 6px; }

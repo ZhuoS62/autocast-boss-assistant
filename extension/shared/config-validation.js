@@ -1,3 +1,4 @@
+import { SALARY_BANDS } from './salary-band.js';
 import { DEFAULT_SETTINGS, validateCommunicationLimits } from './constants.js';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -76,6 +77,9 @@ function filters(value, path) {
   optional(value, 'activeWithin', path, (items, itemPath) => {
     if (typeof items === 'string') return;
     array(items, itemPath, string);
+  });
+  optional(value, 'salaryBand', path, (band, field) => {
+    requireType(band, field, (v) => v === '' || SALARY_BANDS.includes(v), '有效的金额档位');
   });
   for (const key of ['salaryMin', 'salaryMax', 'maxPostAgeDays']) optional(value, key, path, number);
   for (const key of ['excludeHunter', 'excludeOutsource']) optional(value, key, path, boolean);

@@ -1,3 +1,4 @@
+import { salaryBand } from './salary-band.js';
 import { REASON, reasonText } from './reason-codes.js';
 import { includesKeyword, normalizeText, parseSalaryRange } from './text-utils.js';
 
@@ -238,6 +239,15 @@ export function evaluateJob(job, filters, lists = {}, settings = {}, options = {
     passReasons.push(`地点匹配：${job.location || ''}`);
   }
 
+  if (filters.salaryBand && salaryBand(job.salary) !== filters.salaryBand) {
+    return {
+      decision: 'reject',
+      reasonCodes: [REASON.FILTER_SALARY_BAND],
+      reasonTexts: [reasonText(REASON.FILTER_SALARY_BAND, job.salary || '未标明')],
+      passReasons
+    };
+  }
+  if (filters.salaryBand) passReasons.push('月薪下限符合 ' + filters.salaryBand);
   const salary = parseSalaryRange(job.salary || '');
   if (filters.salaryMin != null && salary.max != null && salary.max < filters.salaryMin) {
     return {

@@ -78,10 +78,38 @@
               <label class="check"><input type="checkbox" id="selectAllPass" checked />全选通过项</label>
             </div>
             <div id="summaryBox" class="summary">尚未扫描</div>
-            <div class="btn-row">
-              <button id="btnCollectJd" type="button" class="btn tiny" disabled>采集 JD 并导出</button>
-              <span id="jdStatus" class="hint" role="status"></span>
-            </div>
+            <section class="jd-tools" aria-label="岗位采集与导出">
+              <div class="jd-actions">
+                <button id="btnCollectJd" type="button" class="btn primary" disabled>采集 JD 并导出</button>
+                <select id="jdFormat" aria-label="导出格式">
+                  <option value="xlsx">Excel · 自适应</option>
+                  <option value="csv">CSV</option>
+                </select>
+              </div>
+              <div id="jdStatus" class="hint" role="status"></div>
+              <details id="jdReport">
+                <summary>筛选与重新导出 <span id="jdCount"></span></summary>
+                <div class="hint">仅筛选最近一次采集结果，不改变投递勾选。时间按北京时间的日期筛选。</div>
+                <div id="jdFilters" class="jd-filters"></div>
+                <div class="hint">金额按月薪下限分档，保留薪资原文。面议和非月薪不归档。</div>
+                <div class="jd-actions">
+                  <button type="button" id="jdClear" class="btn tiny">清除筛选</button>
+                  <button type="button" id="jdExport" class="btn tiny" disabled>导出筛选结果</button>
+                </div>
+              </details>
+              <details id="jdResume">
+                <summary>匹配简历 <span id="jdProfileStatus">未设置</span></summary>
+                <div class="hint">仅在本机提取技能、学历和年限，按 1–10 分评估。不会发送给 HR。换简历后可直接重新导出。</div>
+                <label for="jdPdf">导入文字版 PDF</label>
+                <input type="file" id="jdPdf" accept="application/pdf,.pdf" />
+                <textarea id="jdResumeText" rows="3" aria-label="匹配简历正文" placeholder="也可以粘贴简历正文，保存后清空输入框"></textarea>
+                <div class="jd-actions">
+                  <button type="button" id="jdSaveProfile" class="btn tiny">保存匹配简历</button>
+                  <button type="button" id="jdRemoveProfile" class="btn tiny">移除匹配简历</button>
+                </div>
+                <div class="hint" id="jdResumeNotice" role="status"></div>
+              </details>
+            </section>
             <div id="previewList" class="list"></div>
           </div>
 
@@ -197,17 +225,9 @@
             </select>
             </div>
             <div class="filter-condition-group">
-            <div class="filter-group-title">薪资范围</div>
-            <div class="grid-2">
-              <div>
-                <label data-help-title="最低月薪" data-help="如果岗位薪资上限仍低于这个金额，就排除该岗位。填写月薪金额，例如 15000。">最低月薪（元）</label>
-                <input id="salaryMin" type="number" placeholder="例如 15000" />
-              </div>
-              <div>
-                <label data-help-title="最高月薪" data-help="如果岗位薪资下限高于这个金额，就排除该岗位。留空表示不设上限。">最高月薪（元）</label>
-                <input id="salaryMax" type="number" placeholder="例如 40000" />
-              </div>
-            </div>
+              <label class="filter-group-title" for="salaryBand">金额（元/月）</label>
+              <select id="salaryBand"></select>
+              <div class="hint">默认不限。按月薪下限选择一档，含起点、不含终点。面议和非月薪仅在不限时保留。</div>
             </div>
             <div class="filter-condition-group">
               <div class="filter-group-title row">

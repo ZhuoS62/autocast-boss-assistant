@@ -1,5 +1,7 @@
 import { MSG } from '../shared/messaging.js';
-import { JOB_DESCRIPTION_BATCH_SIZE, exportJobDescriptionsCsv } from '../shared/job-description.js';
+import { initJdReport, exportCollected } from './jd-report.js';
+import { SALARY_BANDS } from '../shared/salary-band.js';
+import { JOB_DESCRIPTION_BATCH_SIZE } from '../shared/job-description.js';
 import { parseKeywords, uid } from '../shared/text-utils.js';
 import { reasonText } from '../shared/reason-codes.js';
 import { previewReasonLines, normalizeActiveWithin } from '../shared/filter-engine.js';
@@ -610,8 +612,14 @@ function fillFilters(filters, lists, settings) {
   $('locInclude').value = kwJoin(filters.location?.include);
   $('locExclude').value = kwJoin(filters.location?.exclude);
   $('locMode').value = filters.location?.mode || 'contains';
-  $('salaryMin').value = filters.salaryMin ?? '';
-  $('salaryMax').value = filters.salaryMax ?? '';
+  const salary = $('salaryBand');
+  salary.replaceChildren(new Option('不限', ''), ...SALARY_BANDS.map((band) => new Option(band, band)));
+  if (!filters.salaryBand && (filters.salaryMin != null || filters.salaryMax != null)) {
+    salary.add(new Option('原范围 ' + (filters.salaryMin ?? 0) + '-' + (filters.salaryMax ?? '∞'), 'legacy'));
+    salary.value = 'legacy';
+  } else {
+    salary.value = filters.salaryBand || '';
+  }
   setActiveChips(normalizeActiveSelection(filters.activeWithin));
   $('excludeHunter').checked = filters.excludeHunter !== false;
   $('excludeOutsource').checked = filters.excludeOutsource !== false;
@@ -664,8 +672,9 @@ function readFilters() {
         exclude: $('locExcludeEnabled').checked
       }
     },
-    salaryMin: $('salaryMin').value === '' ? null : Number($('salaryMin').value),
-    salaryMax: $('salaryMax').value === '' ? null : Number($('salaryMax').value),
+    salaryBand: $('salaryBand').value === 'legacy' ? '' : $('salaryBand').value,
+    salaryMin: $('salaryBand').value === 'legacy' ? state.config.filters.salaryMin : null,
+    salaryMax: $('salaryBand').value === 'legacy' ? state.config.filters.salaryMax : null,
     experience: [],
     degree: [],
     activeWithin: readActiveChips(),
@@ -2736,6 +2745,7 @@ function shouldAutosaveTarget(target) {
   return Boolean(
     target?.matches?.('input, textarea, select') &&
     String(target.type || '').toLowerCase() !== 'file' &&
+    !target.closest?.('.jd-tools') &&
     target?.id !== 'bossGreetingText' &&
     target?.id !== 'profileSelect'
   );
@@ -3382,13 +3392,13 @@ function bindEvents() {
     const result = `已读取 ${successes} 条 · 失败 ${rows.length - successes} 条 · 未处理 ${jobIds.length - rows.length} 条`;
     status.textContent = stopReason ? result + ' · ' + stopReason : result;
     if (rows.length) {
-      const blob = new Blob([exportJobDescriptionsCsv(rows)], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'BOSS岗位JD-' + todayKey() + '.csv';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      try {
+        await exportCollected(rows);
+      } catch (error) {
+        status.textContent += ' · 导出或保存失败，' + error.message;
+        toast(status.textContent, 'warn');
+        return;
+      }
     }
     toast(status.textContent, successes && !stopReason ? 'success' : 'warn', 4200);
   });
@@ -3901,6 +3911,7 @@ loadInitialTheme().then(() => {
 enhanceHelpTips();
 wireThemeSwitch();
 wireFilterToggles();
+initJdReport().catch((error) => toast('读取本机 JD 记录失败，' + error.message, 'warn'));
 bindEvents();
 refreshControlEnablement();
 wireControlButtons();

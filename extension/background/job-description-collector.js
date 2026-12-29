@@ -1,3 +1,4 @@
+import { detailFields } from '../shared/job-description.js';
 import { isBossHostname } from '../shared/boss-url.js';
 
 // This function is serialized into a temporary job-detail tab by Chromium.
@@ -38,8 +39,19 @@ export async function readJobDescription(expectedJobId) {
       }, '');
     stableRounds = jd && jd === previous ? stableRounds + 1 : 0;
     previous = jd;
-    if (jd.length >= 180 && stableRounds >= 2) return { jd };
-    if (Date.now() >= deadline) return stableRounds >= 2 ? { jd } : { error: '未读到稳定的岗位正文' };
+    if (stableRounds >= 2 && (jd.length >= 180 || Date.now() >= deadline)) {
+      const text = (selector) => Array.from(document.querySelectorAll(selector))
+        .map((node) => (node.innerText || node.textContent || '').trim()).filter(Boolean).join(' ');
+      return {
+        jd,
+        header: text('.job-banner .text, .job-primary .info-primary p, .job-detail-info .job-limit'),
+        city: text('.job-banner .text-city, .job-banner .job-area, .job-primary .text-city'),
+        companyInfo: text('.sider-company p, .company-info-box p, .sider-company .level-list li, .job-detail-company .company-info'),
+        area: text('.location-address, .job-address'),
+        salary: text('.job-banner .salary')
+      };
+    }
+    if (Date.now() >= deadline) return { error: '未读到稳定的岗位正文' };
     await new Promise((resolve) => setTimeout(resolve, 250));
   } while (true);
 }
@@ -85,10 +97,7 @@ export async function collectJobDescriptionBatch(jobs, { tabs, scripting, waitTa
     for (const job of jobs) {
       const target = detailTarget(job);
       const row = {
-        company: String(job.company || ''),
-        title: String(job.title || ''),
-        salary: String(job.salary || ''),
-        location: String(job.location || ''),
+        ...detailFields(job),
         href: target?.href || ''
       };
       rows.push(row);
@@ -111,6 +120,7 @@ export async function collectJobDescriptionBatch(jobs, { tabs, scripting, waitTa
         }
         const result = await readDescriptionFromTab(scripting, tabId, target.jobId);
         if (result?.jd) {
+          Object.assign(row, detailFields(job, result));
           row.jd = result.jd;
           row.collectedAt = new Date().toISOString();
         } else {
